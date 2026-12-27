@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Динозаврик</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#f7f7f7;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;font-family:monospace;}
+  #wrap{height:100%;display:flex;align-items:center;justify-content:center;}
+  canvas{background:#f7f7f7;width:100vw;height:56.25vw;max-height:100vh;max-width:177.78vh;display:block;}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game"></canvas></div>
+<script>
+(function(){
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = 800, H = 450;
+canvas.width = W; canvas.height = H;
+const GROUND = H - 60;
+
+let hiScore = parseInt(localStorage.getItem('dino_hi') || '0', 10);
+
+const GRAVITY = 0.45, JUMP_V = -12.5;
+
+let state, dino, obstacles, score, speed, frames, spawnTimer;
+
+function reset(){
+  state = 'ready';
+  dino = {x: 70, y: GROUND, vy: 0, w: 40, h: 44, duck: false, blink: 0};
+  obstacles = [];
+  score = 0; speed = 6; frames = 0; spawnTimer = 50;
+}
+reset();
+
+function jump(){
+  if(state === 'ready'){ state = 'run'; return; }
+  if(state === 'dead'){ reset(); state = 'ready'; return; }
+  if(dino.y >= GROUND) dino.vy = JUMP_V;
+}
+
+canvas.addEventListener('pointerdown', function(e){ e.preventDefault(); jump(); });
+document.addEventListener('keydown', function(e){ if(e.code==='Space'||e.code==='ArrowUp'){ e.preventDefault(); jump(); } if(e.code==='ArrowDown'){ dino.duck=true; } });
+document.addEventListener('keyup', function(e){ if(e.code==='ArrowDown'){ dino.duck=false; } });
+
+function spawn(){
+  const isBird = score > 400 && Math.random() < 0.25;
+  if(isBird){
+    obstacles.push({x: W+40, y: GROUND - 60 - Math.random()*50, w: 42, h: 30, bird: true, t: 0});
+  } else {
+    const h = 30 + Math.random()*35;
+    const w = 15 + Math.random()*15;
+    obstacles.push({x: W+40, y: GROUND - h, w: w, h: h, bird: false});
+  }
+}
+
+function collide(a, b){
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function drawDino(x, y, w, h, dead, frame){
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = '#535353';
+  // body
+  ctx.fillRect(0, h - 40, w, 26);
+  // head
+  ctx.fillRect(w - 18, h - 52, 24, 24);
+  // eye
+  ctx.fillStyle = '#f7f7f7';
+  ctx.fillRect(w + 1, h - 47, 6, 6);
+  ctx.fillStyle = '#535353';
+  ctx.fillRect(dead ? w + 1 : w + 3, h - 45, 3, 3);
+  // tail
+  ctx.beginPath();
+  ctx.moveTo(0, h - 40);
+  ctx.lineTo(-16, h - 52);
+  ctx.lineTo(-4, h - 30);
+  ctx.closePath(); ctx.fill();
+  // legs
+  const legUp = state === 'run' && Math.floor(frame/6) % 2 === 0;
+  ctx.fillRect(w - 22, h - 14, 6, 14);
+  if(legUp) ctx.fillRect(w - 10, h - 10, 6, 10);
+  else ctx.fillRect(w - 8, h - 14, 6, 14);
+  // arm
+  ctx.fillRect(w - 8, h - 30, 10, 4);
+  ctx.restore();
+}
+
+function drawCactus(o){
+  ctx.fillStyle = '#535353';
+  ctx.fillRect(o.x, o.y, o.w, o.h);
+  ctx.fillRect(o.x - 5, o.y + o.h*0.3, 5, o.h*0.25);
+  ctx.fillRect(o.x + o.w, o.y + o.h*0.2, 5, o.h*0.3);
+  ctx.fillRect(o.x + o.w - 2, o.y + o.h*0.2, 7, 5);
+  ctx.fillRect(o.x - 5, o.y + o.h*0.3, 7, 5);
+}
+
+function drawBird(o){
+  ctx.fillStyle = '#535353';
+  const flap = Math.floor(o.t / 10) % 2 === 0;
+  ctx.fillRect(o.x + 5, o.y + 12, 30, 8);
+  if(flap){
+    ctx.fillRect(o.x + 12, o.y, 16, 12);
+    ctx.fillRect(o.x + 8, o.y + 2, 8, 10);
+  } else {
+    ctx.fillRect(o.x + 12, o.y + 18, 16, 12);
+    ctx.fillRect(o.x + 8, o.y + 18, 8, 10);
+  }
+  ctx.fillRect(o.x + 33, o.y + 8, 8, 8);
+}
+
+function drawCloud(x, y){
+  ctx.fillStyle = '#c8c8c8';
+  ctx.fillRect(x, y, 36, 12);
+  ctx.fillRect(x + 8, y - 8, 22, 10);
+}
+
+let clouds = [];
+for(let i=0;i<4;i++) clouds.push({x: Math.random()*W, y: 60 + Math.random()*120});
+
+function update(){
+  frames++;
+  if(state !== 'run') return;
+  score += 0.15;
+  if(Math.floor(score) % 100 === 0 && Math.floor(score) > 0 && Math.floor(score - 0.15) % 100 !== 0) speed += 0.3;
+  if(speed > 14) speed = 14;
+
+  dino.vy += GRAVITY;
+  dino.y += dino.vy;
+  if(dino.y >= GROUND){ dino.y = GROUND; dino.vy = 0; }
+
+  clouds.forEach(c => { c.x -= speed*0.3; if(c.x < -50) { c.x = W + Math.random()*100; c.y = 60 + Math.random()*120; } });
+
+  spawnTimer--;
+  if(spawnTimer <= 0){
+    spawn();
+    spawnTimer = Math.max(28, 90 - score/12) + Math.random()*30;
+  }
+
+  obstacles.forEach(o => o.x -= speed + (o.bird ? 1 : 0));
+  obstacles = obstacles.filter(o => o.x + o.w > 0);
+
+  const dinoBox = {x: dino.x + 5, y: dino.y - dino.h + 4, w: dino.w - 12, h: dino.h - 6};
+  for(const o of obstacles){
+    const box = {x: o.x + 2, y: o.y + 2, w: o.w - 4, h: o.h - 3};
+    if(collide(dinoBox, box)){
+      state = 'dead';
+      const s = Math.floor(score);
+      if(s > hiScore){ hiScore = s; localStorage.setItem('dino_hi', String(s)); }
+      break;
+    }
+  }
+}
+
+function draw(){
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#f7f7f7'; ctx.fillRect(0, 0, W, H);
+
+  clouds.forEach(c => drawCloud(c.x, c.y));
+
+  // ground line + bumps
+  ctx.fillStyle = '#535353';
+  ctx.fillRect(0, GROUND, W, 2);
+  for(let i=0;i<W;i+=40){
+    const off = (frames * speed) % 40;
+    ctx.fillRect(i - off, GROUND + 12 + (i%3)*4, 8, 2);
+  }
+
+  obstacles.forEach(o => o.bird ? drawBird(o) : drawCacusSafe(o));
+  drawDino(dino.x, dino.y, dino.w, dino.h, state === 'dead', frames);
+
+  // score
+  ctx.fillStyle = '#535353';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('HI ' + String(hiScore).padStart(5, '0'), 300, 34);
+  ctx.fillText(String(Math.floor(score)).padStart(5, '0'), 440, 34);
+
+  if(state === 'ready'){
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 24px monospace';
+    ctx.fillText('ТАПНИ ЧТОБЫ НАЧАТЬ', W/2, H/2 - 40);
+  }
+  if(state === 'dead'){
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText('ИГРА ОКОНЧЕНА', W/2, H/2 - 60);
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText('ТАПНИ ЧТОБЫ ИГРАТЬ СНОВА', W/2, H/2 - 30);
+  }
+}
+
+function drawCacusSafe(o){ drawCactus(o); }
+
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+loop();
+})();
+</script>
+</body>
+</html>
